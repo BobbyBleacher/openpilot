@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import time
-
+import json
+from datetime import datetime, timezone
 from openpilot.common.swaglog import cloudlog
 from cereal import car
 from opendbc.can.parser import CANParser
@@ -19,6 +20,7 @@ def get_radar_can_parser(CP):
   # Status messages
   messages = [
     ('TeslaRadarSguInfo', 10),
+    ('TeslaRadarAlertMatrix', 0),
   ]
 
   # Radar tracks. There are also raw point clouds available,
@@ -49,6 +51,7 @@ class RadarInterface(RadarInterfaceBase):
     self.ignoreRadarSGUError = load_bool_param("TinklaTeslaRadarIgnoreSGUError",False)
     self.radarUpsideDown = load_bool_param("TinklaUseTeslaRadarUpsideDown",False)
     self.last_radar_debug_log = 0.0
+    self.last_radar_fault_state = None
 
   def update(self, can_strings):
     if self.rcp is None or self.radar_off_can:
@@ -56,6 +59,38 @@ class RadarInterface(RadarInterfaceBase):
 
     values = self.rcp.update_strings(can_strings)
     self.updated_messages.update(values)
+
+    # Persistent radar fault diagnostics
+    try:
+      sgu = self.rcp.vl['TeslaRadarSguInfo']
+      alerts = self.rcp.vl['TeslaRadarAlertMatrix']
+
+      fault_state = {
+        "can_valid": bool(self.rcp.can_valid),
+        "SGUFail": int(sgu.get("RADC_SGUFail", 0)),
+        "HWFail": int(sgu.get("RADC_HWFail", 0)),
+        "SensorDirty": int(sgu.get("RADC_SensorDirty", 0)),
+        "alerts": {
+          name: int(value)
+          for name, value in alerts.items()
+          if name.startswith("RADC_a") and value != 0
+        }
+      }
+
+      if fault_state != self.last_radar_fault_state:
+        record = {
+          "timestamp": datetime.now(timezone.utc).isoformat(),
+          "monotonic": time.monotonic(),
+          **fault_state
+        }
+
+        with open("/data/radar_faults.jsonl", "a") as f:
+          f.write(json.dumps(record) + "\n")
+
+        self.last_radar_fault_state = fault_state
+
+    except Exception as e:
+      cloudlog.warning(f"RADAR_FAULT_LOG: {e}")
 
     if self.trigger_msg not in self.updated_messages:
       return None
