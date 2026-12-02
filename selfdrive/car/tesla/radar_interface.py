@@ -20,6 +20,7 @@ def get_radar_can_parser(CP):
   # Status messages
   messages = [
     ('TeslaRadarSguInfo', 10),
+    ('TeslaRadarTguInfo', 0),
     ('TeslaRadarAlertMatrix', 0),
   ]
 
@@ -52,6 +53,8 @@ class RadarInterface(RadarInterfaceBase):
     self.radarUpsideDown = load_bool_param("TinklaUseTeslaRadarUpsideDown",False)
     self.last_radar_debug_log = 0.0
     self.last_radar_fault_state = None
+    self.last_radar_history_log = 0.0
+    self.radar_messages_seen = set()
 
   def update(self, can_strings):
     if self.rcp is None or self.radar_off_can:
@@ -59,6 +62,37 @@ class RadarInterface(RadarInterfaceBase):
 
     values = self.rcp.update_strings(can_strings)
     self.updated_messages.update(values)
+    self.radar_messages_seen.update(values)
+
+    # Passive radar alignment history
+    now = time.monotonic()
+
+    if now - self.last_radar_history_log >= 1.0:
+      self.last_radar_history_log = now
+
+      try:
+        record = {
+          "timestamp": datetime.now(timezone.utc).isoformat(),
+          "monotonic": now,
+          "can_valid": bool(self.rcp.can_valid),
+          "sgu_received": 0x301 in self.radar_messages_seen,
+          "tgu_received": 0x302 in self.radar_messages_seen,
+          "alerts_received": 0x501 in self.radar_messages_seen,
+          "sgu": dict(self.rcp.vl["TeslaRadarSguInfo"]),
+          "tgu": dict(self.rcp.vl["TeslaRadarTguInfo"]),
+          "alerts": {
+            name: value
+            for name, value in
+            self.rcp.vl["TeslaRadarAlertMatrix"].items()
+            if value != 0
+          }
+        }
+
+        with open("/data/radar_history.jsonl", "a") as f:
+          f.write(json.dumps(record) + "\n")
+
+      except Exception as e:
+        cloudlog.warning(f"RADAR_HISTORY_LOG: {e}")
 
     # Persistent radar fault diagnostics
     try:
