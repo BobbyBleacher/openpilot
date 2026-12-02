@@ -5,6 +5,11 @@ if ! pgrep -f "selfdrive/ui/remote/ui_control_server.py" >/dev/null; then
     /data/openpilot/selfdrive/ui/remote/ui_control_server.py \
     >> /data/ui_control_server.log 2>&1 &
 fi
+if ! pgrep -f "selfdrive/ui/remote/radar_server.py" >/dev/null; then
+  nohup nice -n 15 /usr/local/pyenv/versions/3.11.4/bin/python3 \
+    /data/openpilot/selfdrive/ui/remote/radar_server.py \
+    >> /data/radar_server.log 2>&1 &
+fi
 
 if [ -z "$BASEDIR" ]; then
   BASEDIR="/data/openpilot"
