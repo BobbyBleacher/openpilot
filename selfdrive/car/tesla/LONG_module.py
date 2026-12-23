@@ -65,6 +65,10 @@ class LONGController:
 
     def update(self, enabled, CS, frame, actuators, cruise_cancel,pcm_override, long_plan,radar_state):
         messages = []
+
+        if not self.CP.openpilotLongitudinalControl:
+            return messages
+
         self.has_ibooster_ecu = CS.has_ibooster_ecu
         my_accel = actuators.accel
         if my_accel < 0:
@@ -100,11 +104,7 @@ class LONGController:
                     self.speed_limit_offset_ms = self.speed_limit_offset_uom* CV.KPH_TO_MS
                 elif CS.speed_units == "MPH":
                     self.speed_limit_offset_ms = self.speed_limit_offset_uom* CV.MPH_TO_MS
-        
 
-        #if not openpilot long control just exit
-        if not self.CP.openpilotLongitudinalControl:
-            return messages
         #preAP ModelS
         if self.CP.carFingerprint == CAR.PREAP_MODELS or CS.autopilot_disabled:
             # update PCC module info
