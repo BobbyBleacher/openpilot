@@ -81,7 +81,7 @@ class CarInterface(CarInterfaceBase):
       ret.centerToFront = ret.wheelbase * 0.5
       ret.steerRatio = 15
       safetyParam = safetyParam | Panda.FLAG_TESLA_HAS_AP  # has AP, ACC
-      ret.openpilotLongitudinalControl = True
+      ret.openpilotLongitudinalControl = candidate == CAR.AP2_MODELX
       set_long_tune(ret.longitudinalTuning, LongTunes.AP)
     elif candidate == CAR.PREAP_MODELS:
       ret.mass = 2100. + STD_CARGO_KG
