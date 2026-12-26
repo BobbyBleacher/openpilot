@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tesla Radar Diagnostics</title>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    padding: 15px;
+    background: #161717;
+    color: #d7d7d7;
+    font-family: Arial, sans-serif;
+}
+
+main {
+    max-width: 1400px;
+    margin: auto;
+}
+
+h1 {
+    font-size: 24px;
+    margin: 0 0 8px;
+}
+
+h2 {
+    font-size: 15px;
+    margin: 0 0 10px;
+}
+
+header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 15px;
+    margin-bottom: 15px;
+}
+
+.controls {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+a, button, select {
+    background: #292b2b;
+    color: #d7d7d7;
+    border: 1px solid #444;
+    border-radius: 5px;
+    padding: 8px 12px;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.card {
+    background: #222424;
+    border: 1px solid #353838;
+    border-radius: 8px;
+    padding: 15px;
+    min-width: 0;
+}
+
+.status-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 10px;
+    margin-bottom: 15px;
+}
+
+.graph-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 10px;
+    margin-bottom: 15px;
+}
+
+.label {
+    font-size: 11px;
+    color: #999;
+    text-transform: uppercase;
+}
+
+.value {
+    font-size: 22px;
+    font-weight: bold;
+    margin-top: 8px;
+}
+
+.good { color: #49cf85; }
+.bad { color: #ff6262; }
+.unknown { color: #e7bd62; }
+.muted { color: #888; }
+
+canvas {
+    width: 100%;
+    height: 200px;
+    display: block;
+}
+
+#connection {
+    font-size: 12px;
+}
+
+#alerts {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.8;
+}
+
+.table-wrapper {
+    overflow: auto;
+    max-height: 450px;
+}
+
+table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 13px;
+}
+
+td, th {
+    padding: 9px;
+    border-bottom: 1px solid #353838;
+    text-align: left;
+}
+
+th {
+    color: #999;
+}
+
+@media (max-width: 600px) {
+    .graph-grid {
+        grid-template-columns: 1fr;
+    }
+}
+</style>
+</head>
+
+<body>
+<main>
+
+<header>
+    <div>
+        <h1>Tesla Radar Diagnostics</h1>
+        <div id="connection" class="muted">Connecting...</div>
+    </div>
+
+    <div class="controls">
+        <select id="range">
+            <option value="900">15 minutes</option>
+            <option value="3600" selected>1 hour</option>
+            <option value="14400">4 hours</option>
+            <option value="86400">24 hours</option>
+            <option value="0">All history</option>
+        </select>
+
+        <button onclick="refresh()">Refresh</button>
+        <a href="/radar_history.jsonl" download>Download History</a>
+        <a href="/radar_faults.jsonl" download>Download Faults</a>
+    </div>
+</header>
+
+<div class="status-grid">
+    <div class="card">
+        <div class="label">CAN Status</div>
+        <div class="value" id="can">--</div>
+    </div>
+
+    <div class="card">
+        <div class="label">SGU Failure</div>
+        <div class="value" id="sgu">--</div>
+    </div>
+
+    <div class="card">
+        <div class="label">Hardware</div>
+        <div class="value" id="hw">--</div>
+    </div>
+
+    <div class="card">
+        <div class="label">Obstruction</div>
+        <div class="value" id="dirty">--</div>
+    </div>
+
+    <div class="card">
+        <div class="label">SGU Reception</div>
+        <div class="value" id="sgu_rx">--</div>
+    </div>
+
+    <div class="card">
+        <div class="label">TGU Reception</div>
+        <div class="value" id="tgu_rx">--</div>
+    </div>
+
+    <div class="card">
+        <div class="label">Alert Matrix</div>
+        <div class="value" id="alert_rx">--</div>
+    </div>
+</div>
+
+<div class="graph-grid" id="graphs"></div>
+
+<div class="card" style="margin-bottom:15px">
+    <h2>Active Radar Alerts</h2>
+    <div id="alerts" class="muted">Waiting for data...</div>
+</div>
+
+<div class="card">
+    <h2>Radar Fault Transitions</h2>
+
+    <div class="table-wrapper">
+        <table>
+            <thead>
+                <tr>
+                    <th>Timestamp</th>
+                    <th>CAN</th>
+                    <th>SGU</th>
+                    <th>Hardware</th>
+                    <th>Obstruction</th>
+                    <th>Alerts</th>
+                </tr>
+            </thead>
+            <tbody id="faults"></tbody>
+        </table>
+    </div>
+</div>
+
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+
+const graphs = [
+    {
+        id: "horizontal",
+        title: "Horizontal Misalignment (Raw)",
+        group: "sgu",
+        signal: "RADC_HorizontMisalignment",
+        color: "#49b9e7"
+    },
+    {
+        id: "vertical",
+        title: "Vertical Misalignment (Raw)",
+        group: "sgu",
+        signal: "RADC_VerticalMisalignment",
+        color: "#ba8cff"
+    },
+    {
+        id: "temperature",
+        title: "Radar Temperature",
+        group: "sgu",
+        signal: "RADC_SCUTemperature",
+        color: "#ff9d55"
+    },
+    {
+        id: "plausibility",
+        title: "Vertical Misalignment Plausibility",
+        group: "sgu",
+        signal: "RADC_VMA_Plaus",
+        color: "#49cf85"
+    },
+    {
+        id: "reflection",
+        title: "ACC Target Reflection Strength",
+        group: "tgu",
+        signal: "RADC_ACCTargObj1_dBPower",
+        color: "#e879b8"
+    },
+    {
+        id: "itc",
+        title: "SGU Internal Status",
+        group: "sgu",
+        signal: "RADC_SGU_ITC",
+        color: "#e7bd62"
+    },
+    {
+        id: "validity",
+        title: "CAN Validity",
+        signal: "can_valid",
+        color: "#49cf85"
+    }
+];
+
+for (const graph of graphs) {
+    $("graphs").insertAdjacentHTML("beforeend", `
+        <div class="card">
+            <h2>${graph.title}</h2>
+            <canvas id="${graph.id}"></canvas>
+        </div>
+    `);
+}
+
+async function readLog(path) {
+    const response = await fetch(path, {cache: "no-store"});
+
+    if (response.status === 404) return [];
+    if (!response.ok) throw new Error(response.status);
+
+    return (await response.text()).split("\n").flatMap(line => {
+        try {
+            return [JSON.parse(line)];
+        } catch {
+            return [];
+        }
+    });
+}
+
+function status(id, value, good, bad) {
+    $(id).textContent = value == null ? "--" : value ? good : bad;
+    $(id).className = "value " +
+        (value == null ? "unknown" : value ? "good" : "bad");
+}
+
+function draw(graph, data) {
+    const canvas = $(graph.id);
+    const ctx = canvas.getContext("2d");
+    const ratio = window.devicePixelRatio || 1;
+
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+
+    canvas.width = w * ratio;
+    canvas.height = h * ratio;
+    ctx.scale(ratio, ratio);
+
+    const points = data.map(row => ({
+        t: Date.parse(row.timestamp),
+        v: graph.group
+            ? row[graph.group + "_received"]
+                ? row[graph.group]?.[graph.signal]
+                : null
+            : Number(row[graph.signal])
+    })).filter(p =>
+        Number.isFinite(p.t) && Number.isFinite(p.v)
+    );
+
+    ctx.font = "11px Arial";
+    ctx.fillStyle = "#999";
+
+    if (!points.length) {
+        ctx.fillText("No data received", 15, 25);
+        return;
+    }
+
+    let min = Infinity;
+    let max = -Infinity;
+
+    for (const p of points) {
+        min = Math.min(min, p.v);
+        max = Math.max(max, p.v);
+    }
+
+    if (min === max) {
+        min -= 1;
+        max += 1;
+    }
+
+    const first = points[0].t;
+    const last = points[points.length - 1].t;
+
+    const left = 48;
+    const right = 12;
+    const top = 25;
+    const bottom = 25;
+
+    const pw = w - left - right;
+    const ph = h - top - bottom;
+
+    const x = t =>
+        left + (t - first) / (last - first || 1) * pw;
+
+    const y = v =>
+        top + (max - v) / (max - min) * ph;
+
+    for (let i = 0; i <= 4; i++) {
+        const v = min + (max - min) * i / 4;
+        const yy = y(v);
+
+        ctx.strokeStyle = "#363939";
+        ctx.lineWidth = 1;
+
+        ctx.beginPath();
+        ctx.moveTo(left, yy);
+        ctx.lineTo(w - right, yy);
+        ctx.stroke();
+
+        ctx.fillStyle = "#999";
+        ctx.fillText(Number(v.toFixed(1)), 3, yy + 4);
+    }
+
+    ctx.strokeStyle = graph.color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+
+    points.forEach((p, i) => {
+        if (!i || p.t - points[i - 1].t > 10000)
+            ctx.moveTo(x(p.t), y(p.v));
+        else
+            ctx.lineTo(x(p.t), y(p.v));
+    });
+
+    ctx.stroke();
+
+    ctx.font = "bold 14px Arial";
+    ctx.fillStyle = graph.color;
+
+    ctx.fillText(
+        "Latest: " + points[points.length - 1].v,
+        left, 15
+    );
+
+    ctx.font = "11px Arial";
+    ctx.fillStyle = "#999";
+
+    for (let i = 0; i <= 3; i++) {
+        const t = first + (last - first) * i / 3;
+
+        ctx.textAlign =
+            i === 0 ? "left" : i === 3 ? "right" : "center";
+
+        ctx.fillText(
+            new Date(t).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit"
+            }),
+            x(t), h - 5
+        );
+    }
+}
+
+function renderFaults(faults) {
+    $("faults").replaceChildren();
+
+    for (const row of faults.slice(-250).reverse()) {
+        const tr = document.createElement("tr");
+
+        const values = [
+            new Date(row.timestamp).toLocaleString(),
+            row.can_valid ? "OK" : "INVALID",
+            row.SGUFail ?? "--",
+            row.HWFail ?? "--",
+            row.SensorDirty ?? "--",
+            Object.keys(row.alerts || {}).join(", ") || "None recorded"
+        ];
+
+        values.forEach((value, i) => {
+            const td = document.createElement("td");
+            td.textContent = value;
+
+            if (i === 1)
+                td.className = row.can_valid ? "good" : "bad";
+
+            if (i >= 2 && i <= 4 && Number(value) > 0)
+                td.className = "bad";
+
+            tr.appendChild(td);
+        });
+
+        $("faults").appendChild(tr);
+    }
+}
+
+let refreshing = false;
+
+async function refresh() {
+    if (refreshing) return;
+    refreshing = true;
+
+    try {
+        const [history, faults] = await Promise.all([
+            readLog("/radar_history.jsonl"),
+            readLog("/radar_faults.jsonl")
+        ]);
+
+        renderFaults(faults);
+
+        if (!history.length) {
+            $("connection").textContent =
+                "Server online — waiting for radar history";
+            return;
+        }
+
+        const latest = history[history.length - 1];
+        const age = (Date.now() - Date.parse(latest.timestamp)) / 1000;
+        const sgu = latest.sgu || {};
+
+        $("connection").textContent =
+            (age < 15 ? "LIVE" : "HISTORICAL") +
+            " | Last update: " +
+            new Date(latest.timestamp).toLocaleString() +
+            " | " + history.length.toLocaleString() + " samples";
+
+        $("connection").className = age < 15 ? "good" : "unknown";
+
+        status("can", latest.can_valid, "OK", "INVALID");
+
+        status("sgu",
+            latest.sgu_received ? !sgu.RADC_SGUFail : null,
+            "OK", "FAULT");
+
+        status("hw",
+            latest.sgu_received ? !sgu.RADC_HWFail : null,
+            "OK", "FAULT");
+
+        status("dirty",
+            latest.sgu_received ? !sgu.RADC_SensorDirty : null,
+            "CLEAR", "BLOCKED");
+
+        status("sgu_rx", latest.sgu_received, "RX", "NO RX");
+        status("tgu_rx", latest.tgu_received, "RX", "NO RX");
+        status("alert_rx", latest.alerts_received, "RX", "NO RX");
+
+        const alerts = Object.keys(latest.alerts || {});
+
+        $("alerts").textContent = !latest.alerts_received
+            ? "Alert matrix not received"
+            : alerts.length
+                ? alerts.join("\n")
+                : "No active radar alerts";
+
+        $("alerts").className = !latest.alerts_received
+            ? "unknown"
+            : alerts.length ? "bad" : "good";
+
+        const range = Number($("range").value);
+        const end = Date.parse(latest.timestamp);
+
+        const data = range
+            ? history.filter(row =>
+                Date.parse(row.timestamp) >= end - range * 1000)
+            : history;
+
+        graphs.forEach(graph => draw(graph, data));
+
+    } catch (error) {
+        $("connection").textContent =
+            "Connection error: " + error.message;
+
+        $("connection").className = "bad";
+    } finally {
+        refreshing = false;
+    }
+}
+
+$("range").addEventListener("change", refresh);
+window.addEventListener("resize", refresh);
+
+refresh();
+setInterval(refresh, 30000);
+</script>
+
+</body>
+</html>
