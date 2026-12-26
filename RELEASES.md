@@ -1,3 +1,8 @@
+Version 0.9.6-beta81 (2026-12-26)
+========================
+* Model X bug fixes
+* Radar debugging tools
+
 Version 0.9.6-beta80 (2026-09-30)
 ========================
 * Finish lane changes sooner (less blinker time after)
